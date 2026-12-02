@@ -1,28 +1,35 @@
-
--- 1. Crear una vista temporal para leer el CSV desde HDFS.
-
-CREATE OR REPLACE TEMP VIEW telemetria_raw
-USING csv
+-- 1. Registrar vista temporal sobre el CSV almacenado en HDFS
+CREATE OR REPLACE TEMPORARY VIEW telemetria_raw
+USING CSV
 OPTIONS (
     path 'hdfs://namenode:9000/datos/raw/telemetria_envios.csv',
     header 'true',
     inferSchema 'true'
 );
 
+-- 2. Inspeccionar el plan de ejecución generado por Catalyst
+EXPLAIN EXTENDED
+SELECT
+    id_ruta,
+    zona,
+    COUNT(id_envio) AS total_envios,
+    ROUND(AVG(retraso_min), 2) AS retraso_medio_min,
+    ROUND(AVG(temperatura_c), 2) AS temp_media_c
+FROM telemetria_raw
+WHERE temperatura_c IS NOT NULL
+  AND retraso_min >= 0
+GROUP BY id_ruta, zona;
 
--- 2. Crear la tabla resumen_rutas en formato Parquet.
--- Se excluyen temperaturas nulas y retrasos negativos.
--- Los datos se agrupan por ruta y zona.
-
-CREATE TABLE resumen_rutas
-USING PARQUET
+-- 3. Materializar la tabla curada en Parquet particionada por zona
+CREATE TABLE IF NOT EXISTS resumen_rutas
+USING parquet
 PARTITIONED BY (zona)
 LOCATION 'hdfs://namenode:9000/datos/curated/resumen_rutas/'
 AS
 SELECT
     id_ruta,
     zona,
-    COUNT(*) AS total_envios,
+    COUNT(id_envio) AS total_envios,
     ROUND(AVG(retraso_min), 2) AS retraso_medio_min,
     ROUND(AVG(temperatura_c), 2) AS temp_media_c
 FROM telemetria_raw
@@ -30,17 +37,12 @@ WHERE temperatura_c IS NOT NULL
   AND retraso_min >= 0
 GROUP BY id_ruta, zona;
 
-
--- 3. Mostrar el plan de ejecución y las optimizaciones de Spark.
-
-EXPLAIN EXTENDED
+-- 4. Consulta de verificación sobre la tabla materializada
 SELECT
     id_ruta,
     zona,
-    COUNT(*) AS total_envios,
-    ROUND(AVG(retraso_min), 2) AS retraso_medio_min,
-    ROUND(AVG(temperatura_c), 2) AS temp_media_c
-FROM telemetria_raw
-WHERE temperatura_c IS NOT NULL
-  AND retraso_min >= 0
-GROUP BY id_ruta, zona;
+    total_envios,
+    retraso_medio_min,
+    temp_media_c
+FROM resumen_rutas
+ORDER BY retraso_medio_min DESC;

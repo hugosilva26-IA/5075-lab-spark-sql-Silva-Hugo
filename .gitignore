@@ -1,0 +1,23 @@
+# Metadatos y almacén local de Spark / Hive
+metastore_db/
+spark-warehouse/
+derby.log
+
+# Checkpoints, logs y caché local
+checkpoints/
+logs/
+*.log
+.ivy2/
+__pycache__/
+*.py[cod]
+
+# Carpeta de intercambio y datos del clúster local
+lab-data/
+*.csv
+*.parquet
+
+# Sistema operativo y editores
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
