@@ -170,9 +170,8 @@ Mientras la aplicación está activa, abre [Spark Master UI](http://localhost:80
 
 En **SQL / DataFrame** y **DAG Visualization**, identifica la agregación que provoca el shuffle y el intercambio entre etapas. En **Stages** y **Event Timeline**, registra la duración de tareas, el tiempo de cómputo en executors y los valores de **Shuffle Read/Write** que muestre la ejecución.
 
-Añade capturas y una interpretación de esos valores al informe. Las cifras dependen de la ejecución y no se presuponen en este README.
 
-Como conclusión técnica, el Batch materializa una tabla columnar particionada para consultas por zona, mientras que el Streaming utiliza SQL para interpretar y filtrar eventos procedentes de Kafka. El checkpoint permite conservar la información necesaria para recuperar la lectura tras una parada.
+El Batch materializa una tabla columnar particionada para consultas por zona, mientras que el Streaming utiliza SQL para interpretar y filtrar eventos procedentes de Kafka. El checkpoint permite conservar la información necesaria para recuperar la lectura tras una parada.
 
 ## Servicios e interfaces
 
