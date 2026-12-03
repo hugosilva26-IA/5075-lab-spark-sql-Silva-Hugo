@@ -1,4 +1,4 @@
-﻿# Práctica 5075: procesamiento Batch y Streaming con Spark SQL
+# Práctica 5075: Procesamiento Batch y Streaming con Spark SQL
 
 **Alumno:** Hugo Silva  
 **Ciclo:** Especialización en Inteligencia Artificial y Big Data
@@ -41,8 +41,8 @@ La práctica implementa un flujo de procesamiento de datos logísticos con Docke
 - `sql/etl_logistica.sql` implementa y consulta el procesamiento Batch.
 - `src/streaming_alertas_sql.py` implementa el consumo, filtrado y escritura del flujo Streaming.
 - `docs/informe_evidencias.pdf` es el informe principal de la entrega, con el desarrollo y las evidencias de la práctica.
-- **`docs/img/` contiene las capturas del informe también como archivos de imagen independientes. Se incluyen como apoyo para que el profesor pueda abrir y ampliar cada evidencia fácilmente si las imágenes incrustadas en el PDF no se visualizan bien.**
-- `lab-data/` es una carpeta local de intercambio montada en los contenedores. Está excluida de Git; créala y añade allí el CSV de entrada antes de ejecutar el flujo.
+- `docs/img/` contiene las capturas del informe también como archivos de imagen independientes, para que el profesor pueda abrirlas y ampliarlas fácilmente si las imágenes incrustadas en el PDF no se visualizan bien.
+- `lab-data/` es una carpeta local de intercambio que se monta como `/lab-data` dentro de los contenedores. Está excluida de Git y se utiliza para compartir el CSV y los scripts con los servicios del laboratorio.
 
 ## Requisitos
 
@@ -57,17 +57,28 @@ Los comandos siguientes se ejecutan desde la raíz del proyecto. En Windows se p
 
 ### 1. Preparar los datos y arrancar los servicios
 
-Crea la carpeta compartida y copia el CSV del enunciado a `lab-data/telemetria_envios.csv`. Después, inicia el entorno:
+Primero, crea la carpeta compartida `lab-data` y copia en ella el CSV y los dos scripts del proyecto:
 
 ```powershell
 New-Item -ItemType Directory -Force lab-data
 Copy-Item RUTA\AL\telemetria_envios.csv lab-data\telemetria_envios.csv
+Copy-Item .\sql\etl_logistica.sql .\lab-data\etl_logistica.sql
+Copy-Item .\src\streaming_alertas_sql.py .\lab-data\streaming_alertas_sql.py
+```
+
+Sustituye `RUTA\AL\` por la ubicación real del CSV.
+
+A continuación, inicia los servicios:
+
+```powershell
 docker compose up -d
 ```
 
-Sustituye `RUTA\AL\` por la ubicación real del CSV. El volumen `./lab-data` se monta como `/lab-data` en NameNode, DataNode y Spark.
+El volumen `./lab-data` se monta como `/lab-data` en NameNode, DataNode, Spark Master y Spark Worker. De esta forma, los contenedores pueden acceder a los archivos compartidos.
 
 ### 2. Cargar el CSV en HDFS
+
+Crea las carpetas necesarias en HDFS y copia el CSV desde la carpeta compartida:
 
 ```powershell
 docker exec namenode hdfs dfs -mkdir -p /datos/raw /datos/curated /datos/alertas_termicas /checkpoints/alertas_termicas
@@ -76,13 +87,13 @@ docker exec namenode hdfs dfs -put -f /lab-data/telemetria_envios.csv /datos/raw
 
 ### 3. Ejecutar el procesamiento Batch
 
-Spark también ve el directorio compartido como `/lab-data`, así que no hace falta copiar allí el SQL:
+Ejecuta el script SQL desde Spark Master:
 
 ```powershell
 docker exec spark-master /opt/spark/bin/spark-sql --master spark://spark-master:7077 -f /lab-data/etl_logistica.sql
 ```
 
-El script crea la tabla `resumen_rutas` en Parquet. Comprueba los ficheros resultantes con:
+El script crea la tabla `resumen_rutas` en formato Parquet. Comprueba los ficheros resultantes con:
 
 ```powershell
 docker exec namenode hdfs dfs -ls -R /datos/curated/resumen_rutas/
@@ -90,13 +101,13 @@ docker exec namenode hdfs dfs -ls -R /datos/curated/resumen_rutas/
 
 ### 4. Iniciar el Streaming
 
-Crea el topic (si ya existe, Kafka puede indicar que no se puede volver a crear; en ese caso, continúa):
+Crea el topic de Kafka. Si ya existe, puedes continuar con el siguiente paso:
 
 ```powershell
 docker exec kafka /opt/kafka/bin/kafka-topics.sh --create --if-not-exists --topic telemetria-sensores --bootstrap-server kafka:29092 --partitions 1 --replication-factor 1
 ```
 
-Inicia el proceso en una terminal. Déjalo ejecutándose mientras produces los mensajes:
+Inicia el proceso Streaming en una terminal. Déjalo ejecutándose mientras produces los mensajes:
 
 ```powershell
 docker exec spark-master /opt/spark/bin/spark-submit --master spark://spark-master:7077 --conf spark.jars.ivy=/tmp/.ivy2 --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.3 /lab-data/streaming_alertas_sql.py
@@ -104,7 +115,7 @@ docker exec spark-master /opt/spark/bin/spark-submit --master spark://spark-mast
 
 ### 5. Enviar mensajes de prueba
 
-En otra terminal, inicia el productor:
+En otra terminal, inicia el productor de Kafka:
 
 ```powershell
 docker exec -it kafka /opt/kafka/bin/kafka-console-producer.sh --topic telemetria-sensores --bootstrap-server kafka:29092
@@ -121,7 +132,7 @@ Escribe cada objeto JSON en una línea. Envía al menos estos seis mensajes: tre
 {"id_envio":"ENV-9006","id_ruta":"RUTA-S03","temperatura_c":8.6,"marca_tiempo":"2026-12-01 10:00:50"}
 ```
 
-La aplicación usa `startingOffsets=latest`, por lo que procesa los mensajes producidos después de iniciar el Streaming.
+La aplicación utiliza `startingOffsets=latest`, por lo que procesa los mensajes producidos después de iniciar el Streaming.
 
 ### 6. Verificar las alertas y probar la resiliencia
 
@@ -132,7 +143,7 @@ docker exec namenode hdfs dfs -ls -R /datos/alertas_termicas/
 docker exec namenode hdfs dfs -ls -R /checkpoints/alertas_termicas/
 ```
 
-Consulta las alertas guardadas (deben aparecer únicamente ENV-9002, ENV-9004 y ENV-9006):
+Consulta las alertas guardadas. Deben aparecer únicamente ENV-9002, ENV-9004 y ENV-9006:
 
 ```powershell
 docker exec spark-master /opt/spark/bin/spark-sql --master spark://spark-master:7077 -e 'SELECT * FROM parquet.`hdfs://namenode:9000/datos/alertas_termicas/` ORDER BY id_envio'
@@ -143,17 +154,25 @@ Para realizar la prueba de recuperación exigida en el laboratorio:
 1. Pulsa `Ctrl+C` en la terminal de `spark-submit` para detener el Streaming.
 2. Con el productor Kafka todavía disponible, envía dos mensajes nuevos con temperaturas superiores a `8.0 °C`, por ejemplo `ENV-9007` a `9.1` y `ENV-9008` a `10.2`.
 3. Vuelve a lanzar exactamente el mismo comando `spark-submit` de la fase anterior, conservando `/checkpoints/alertas_termicas/`.
-4. Comprueba en HDFS y en la consulta Parquet que las dos alertas pendientes aparecen una vez junto con las anteriores. El reinicio con el checkpoint debe continuar desde los offsets confirmados.
+4. Comprueba en HDFS y en la consulta Parquet que las dos alertas nuevas aparecen junto con las anteriores.
 
-No borres el directorio de checkpoint entre la parada y el reinicio. Para terminar el productor, pulsa `Ctrl+C`.
+El reinicio con el checkpoint permite continuar desde los offsets guardados. No borres el directorio de checkpoint entre la parada y el reinicio.
+
+Para terminar el productor, pulsa `Ctrl+C`.
 
 ### 7. Auditar Catalyst y Spark Web UI
 
-El script Batch incluye `EXPLAIN EXTENDED` para mostrar las fases del plan lógico y físico de Catalyst. Revisa esa salida al ejecutar el SQL y documenta en el informe qué operaciones aparecen en el plan. En particular, comprueba si el filtro de temperatura/retraso se empuja hacia la lectura y si se podan columnas que no necesita la agregación; describe solo optimizaciones que observes en la salida.
+El script Batch incluye `EXPLAIN EXTENDED` para mostrar las fases del plan lógico y físico de Catalyst. Revisa esa salida al ejecutar el SQL y documenta en el informe qué operaciones aparecen en el plan.
 
-Mientras la aplicación está activa, abre [Spark Master UI](http://localhost:8080) para localizar la aplicación y [Spark UI](http://localhost:4040) para inspeccionarla. En **SQL / DataFrame** y **DAG Visualization**, identifica la agregación que provoca el shuffle y el intercambio entre etapas. En **Stages** y **Event Timeline**, registra la duración de tareas, el tiempo de cómputo en executors y los valores de **Shuffle Read/Write** que muestre la ejecución. Añade capturas y una interpretación de esos valores al informe; las cifras dependen de la ejecución y no se presuponen en este README.
+En particular, comprueba si el filtro de temperatura y retraso se empuja hacia la lectura y si se podan columnas que no necesita la agregación. Describe únicamente las optimizaciones que observes en la salida.
 
-Como conclusión técnica, el Batch materializa una tabla columnar particionada para consultas por zona, mientras que el Streaming usa la misma lógica declarativa SQL para parsear y filtrar eventos Kafka. El checkpoint conserva los offsets y el estado de recuperación necesarios para retomar la lectura tras una parada; la prueba descrita permite comprobar el comportamiento con mensajes pendientes.
+Mientras la aplicación está activa, abre [Spark Master UI](http://localhost:8080) para localizar la aplicación y [Spark UI](http://localhost:4040) para inspeccionarla.
+
+En **SQL / DataFrame** y **DAG Visualization**, identifica la agregación que provoca el shuffle y el intercambio entre etapas. En **Stages** y **Event Timeline**, registra la duración de tareas, el tiempo de cómputo en executors y los valores de **Shuffle Read/Write** que muestre la ejecución.
+
+Añade capturas y una interpretación de esos valores al informe. Las cifras dependen de la ejecución y no se presuponen en este README.
+
+Como conclusión técnica, el Batch materializa una tabla columnar particionada para consultas por zona, mientras que el Streaming utiliza SQL para interpretar y filtrar eventos procedentes de Kafka. El checkpoint permite conservar la información necesaria para recuperar la lectura tras una parada.
 
 ## Servicios e interfaces
 
@@ -167,16 +186,30 @@ Como conclusión técnica, el Batch materializa una tabla columnar particionada 
 | PostgreSQL DWH | `localhost:5433` (base/usuario/contraseña: `dwh`) |
 | Adminer | [http://localhost:8082](http://localhost:8082) (servidor: `postgres-dwh`) |
 
-PostgreSQL y Adminer forman parte del entorno Docker disponible como infraestructura DWH; los scripts Batch y Streaming descritos en esta práctica escriben sus resultados en HDFS.
+PostgreSQL y Adminer forman parte del entorno Docker disponible como infraestructura DWH. Los scripts Batch y Streaming descritos en esta práctica escriben sus resultados en HDFS.
 
 ## Evidencias de la entrega
 
-El informe `docs/informe_evidencias.pdf` recoge las capturas, explicación técnica y referencias. La carpeta **`docs/img/` incluye esas capturas también como imágenes independientes para que el profesor pueda abrirlas y ampliarlas si no se visualizan bien dentro del PDF**. El enunciado pide evidencias de código Batch, salida Parquet particionada y `EXPLAIN`, código Streaming, prueba de resiliencia y auditoría de Spark UI (DAG y métricas). El README explica cómo reproducir las fases; las capturas y resultados observados se documentan en el informe.
+El informe `docs/informe_evidencias.pdf` recoge las capturas, la explicación técnica y las referencias.
+
+La carpeta `docs/img/` incluye esas capturas también como imágenes independientes para que el profesor pueda abrirlas y ampliarlas si no se visualizan bien dentro del PDF.
+
+El README explica cómo reproducir las fases de la práctica. Las capturas y los resultados observados se documentan en el informe.
 
 ## Detener el entorno
+
+Para detener los servicios:
 
 ```powershell
 docker compose down
 ```
 
-Este comando conserva los volúmenes persistentes de HDFS, Kafka y PostgreSQL. `docker compose down -v` elimina también esos volúmenes y sus datos.
+Este comando conserva los volúmenes persistentes de HDFS, Kafka y PostgreSQL.
+
+Si ejecutas:
+
+```powershell
+docker compose down -v
+```
+
+también se eliminan esos volúmenes y sus datos.
